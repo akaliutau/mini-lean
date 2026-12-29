@@ -1,0 +1,42 @@
+name: Package mini-lean
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*-mini.*'
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build from the pinned official archive
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            python3 pack.py --output dist --tag "$GITHUB_REF_NAME"
+          else
+            python3 pack.py --output dist
+          fi
+      - name: Install and run without a network or a writable filesystem
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          docker build -f Dockerfile --network=none --build-arg SOURCE=local \
+            --build-arg MINI_LEAN_SHA256="$(cut -d' ' -f1 dist/SHA256SUMS)" \
+            -t mini-lean:test dist
+          docker run --rm -i --network=none --read-only --user 1000:1000 \
+            mini-lean:test lean --stdin -j1 -T400000 -DwarningAsError=true < tests/smoke.lean
+      - name: Publish the tagged derivative
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
+            --title "mini-lean $GITHUB_REF_NAME" --notes-file dist/RELEASE.md \
+            dist/*.tar.gz dist/SHA256SUMS
